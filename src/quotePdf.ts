@@ -104,28 +104,37 @@ const contactRow = (kind: ContactKind, title: string, subtitle?: string): Conten
 
 const itemParameterStack = (item: QuoteItem): Content[] => {
   const lines = getQuoteItemDetails(item).filter((line) => line.label.trim() || line.value.trim())
-  if (lines.length === 0) return [{ text: '—', color: pdfColors.muted }]
-  return lines.map((line) => {
-    const value = line.label.trim() === 'Монтаж' && line.value.trim() === 'Сложные условия (+25%)'
-      ? 'Включён'
-      : line.value
+  const isInstallationLine = (label: string) => /^(?:монтаж|навеска)(?:$|[\s:])/iu.test(label.trim())
+  let hasInstallation = !isMirrorQuoteItem(item) && Boolean(item.form.installation)
+  const parameters = lines.flatMap((line): Content[] => {
+    if (line.id === `${item.id}:installation` || isInstallationLine(line.label)) {
+      hasInstallation = true
+      return []
+    }
     const isMirrorWork = isMirrorQuoteItem(item) && line.id.startsWith(`${item.id}:service:`)
     if (isMirrorWork) {
-      return {
+      return [{
         text: line.label.trim() || line.value.trim() || '—',
         bold: true,
         color: pdfColors.heading,
         margin: [0, 0, 0, 2],
-      }
+      }]
     }
-    return {
+    return [{
       text: [
         { text: line.label.trim() ? `${line.label}: ` : '', color: pdfColors.text },
-        { text: value || '—', bold: true, color: pdfColors.heading },
+        { text: line.value || '—', bold: true, color: pdfColors.heading },
       ],
       margin: [0, 0, 0, 2],
-    }
+    }]
   })
+  if (hasInstallation) {
+    parameters.push({
+      text: [{ text: 'Монтаж: ', color: pdfColors.text }, { text: 'включён', bold: true, color: pdfColors.heading }],
+      margin: [0, 0, 0, 2],
+    })
+  }
+  return parameters.length ? parameters : [{ text: '—', color: pdfColors.muted }]
 }
 
 const tableHeaderCell = (text: string): TableCell => ({
