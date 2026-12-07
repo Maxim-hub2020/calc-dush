@@ -106,6 +106,9 @@ const itemParameterStack = (item: QuoteItem): Content[] => {
   const lines = getQuoteItemDetails(item).filter((line) => line.label.trim() || line.value.trim())
   if (lines.length === 0) return [{ text: '—', color: pdfColors.muted }]
   return lines.map((line) => {
+    const value = line.label.trim() === 'Монтаж' && line.value.trim() === 'Сложные условия (+25%)'
+      ? 'Включён'
+      : line.value
     const isMirrorWork = isMirrorQuoteItem(item) && line.id.startsWith(`${item.id}:service:`)
     if (isMirrorWork) {
       return {
@@ -118,7 +121,7 @@ const itemParameterStack = (item: QuoteItem): Content[] => {
     return {
       text: [
         { text: line.label.trim() ? `${line.label}: ` : '', color: pdfColors.text },
-        { text: line.value || '—', bold: true, color: pdfColors.heading },
+        { text: value || '—', bold: true, color: pdfColors.heading },
       ],
       margin: [0, 0, 0, 2],
     }
