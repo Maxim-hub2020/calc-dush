@@ -3429,6 +3429,7 @@
 
 .pdf-preview-dialog > footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 16px;
@@ -3460,6 +3461,14 @@
 
 .pdf-preview-dialog > footer button {
   color: var(--heading);
+}
+
+.pdf-preview-dialog > footer .pdf-share-error {
+  flex: 0 0 100%;
+  margin: 2px 0 0;
+  color: var(--heading);
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 @media (max-width: 600px) {

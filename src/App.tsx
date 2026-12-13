@@ -32,6 +32,7 @@ import {
   Search,
   ScanLine,
   Settings2,
+  Share2,
   ShieldCheck,
   Trash2,
   Truck,
@@ -1441,22 +1442,24 @@ type PdfPreviewDialogProps = {
 
 function PdfPreviewDialog({ preview, onClose }: PdfPreviewDialogProps) {
   const [shareError, setShareError] = useState('')
-  const shareOrDownload = async () => {
+  const [sharing, setSharing] = useState(false)
+  const sharePdf = async () => {
     setShareError('')
-    if (preview.file && navigator.canShare?.({ files: [preview.file] }) && navigator.share) {
-      try {
-        await navigator.share({ files: [preview.file], title: preview.title })
-      } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'AbortError')) setShareError('Не удалось открыть меню «Поделиться». Попробуйте ещё раз или сохраните файл.')
+    try {
+      const data = preview.file ? { files: [preview.file] } : null
+      if (!data || !navigator.share || !navigator.canShare?.(data)) {
+        setShareError('Здесь нельзя поделиться файлом напрямую. Скачайте PDF и прикрепите его в WhatsApp как документ.')
+        return
       }
-      return
+      setSharing(true)
+      await navigator.share(data)
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        setShareError('Не удалось поделиться PDF. Скачайте файл и прикрепите его в мессенджере как документ.')
+      }
+    } finally {
+      setSharing(false)
     }
-    const link = document.createElement('a')
-    link.href = preview.url
-    link.download = preview.fileName
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
   }
   return (
     <div className="pdf-preview-backdrop">
@@ -1473,15 +1476,18 @@ function PdfPreviewDialog({ preview, onClose }: PdfPreviewDialogProps) {
         <div className="pdf-preview-ready">
           <FileDown size={52} aria-hidden="true" />
           <h3>{preview.documentLabel}: PDF сформирован</h3>
-          <p>Документ готов к просмотру и сохранению.</p>
+          <p>Скачайте PDF или отправьте его как файл.</p>
           <strong>{preview.fileName}</strong>
         </div>
         <footer>
-          <button type="button" onClick={() => void shareOrDownload()}>
-            <Save size={18} />
-            Скачать / поделиться КП
-          </button>
-          {shareError ? <><p role="alert">{shareError}</p><a download={preview.fileName} href={preview.url}>Сохранить PDF</a></> : null}
+          <a download={preview.fileName} href={preview.url}>
+            <FileDown size={18} aria-hidden="true" />
+            Скачать
+          </a>
+          {preview.file ? <button type="button" disabled={sharing} onClick={() => void sharePdf()}>
+            <Share2 size={18} aria-hidden="true" />
+            Поделиться
+          </button> : null}
           {preview.attachments?.map((attachment) => (
             <a download={attachment.fileName} href={attachment.url} key={attachment.fileName}>
               <FileDown size={18} />
@@ -1489,6 +1495,7 @@ function PdfPreviewDialog({ preview, onClose }: PdfPreviewDialogProps) {
             </a>
           ))}
           <button type="button" onClick={onClose}>Вернуться в калькулятор</button>
+          {shareError ? <p className="pdf-share-error" role="alert">{shareError}</p> : null}
         </footer>
       </section>
     </div>
