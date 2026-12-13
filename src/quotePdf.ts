@@ -40,15 +40,8 @@ const quoteDocumentLabel = (quoteNumber: string) => {
 }
 
 export const getQuotePdfFileName = (quote: Pick<Quote, 'number'>) => {
-  const labelWithoutControlCharacters = Array.from(
-    quoteDocumentLabel(quote.number),
-    (character) => character.charCodeAt(0) <= 31 ? '-' : character,
-  ).join('')
-  const safeLabel = labelWithoutControlCharacters
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .replace(/[. ]+$/g, '')
-
-  return `${safeLabel}.pdf`
+  const digits = String(quote.number ?? '').replace(/\D/g, '')
+  return `${digits || '0'}.pdf`
 }
 
 const formatPdfDate = (date: string) =>
