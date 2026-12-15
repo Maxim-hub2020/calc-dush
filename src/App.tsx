@@ -133,8 +133,6 @@ import {
   loadQuotes,
   mergeCatalog,
   mergeMirrorCatalog,
-  resetCatalog,
-  resetMirrorCatalog,
   saveCatalog,
   saveMirrorCatalog,
   saveQuotes,
@@ -367,6 +365,8 @@ function App() {
   const [pricesDirty, setPricesDirty] = useState(false)
   const catalogRef = useRef(catalog)
   const mirrorCatalogRef = useRef(mirrorCatalog)
+  const catalogWriteVersion = useRef(0)
+  const catalogSaving = useRef(false)
   const quoteSyncRunningRef = useRef(false)
   const quoteSyncRequestedRef = useRef(false)
   const openedLinkedQuoteRef = useRef('')
@@ -653,11 +653,12 @@ function App() {
     let timer: number | undefined
 
     const refreshCatalogs = () => {
-      if (cancelled || running || !navigator.onLine) return
+      if (cancelled || running || catalogSaving.current || !navigator.onLine) return
+      const version = catalogWriteVersion.current
       running = true
       void loadServerCatalogs()
         .then((remote) => {
-          if (cancelled) return
+          if (cancelled || catalogSaving.current || version !== catalogWriteVersion.current) return
           const remoteShower = remote.shower_catalog as Partial<PricingCatalog>
           const remoteMirror = remote.mirror_catalog as Partial<MirrorPricingCatalog>
           const nextCatalog = Array.isArray(remoteShower.constructions) && remoteShower.constructions.length > 0
@@ -716,35 +717,6 @@ function App() {
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [pricesDirty, serverSession, serverSyncReady])
-  useEffect(() => {
-    if (!serverSession || !serverSyncReady) return undefined
-    let cancelled = false
-    setSyncStatus('saving')
-    const timer = window.setTimeout(() => {
-      void saveServerCatalogs(catalog, mirrorCatalog)
-        .then((saved) => {
-          if (cancelled) return
-          setSyncUpdatedAt(saved.updated_at || new Date().toISOString())
-          setSyncMessage('')
-          setSyncStatus('synced')
-        })
-        .catch((error) => {
-          if (cancelled) return
-          if (error instanceof ServerSyncError && error.code === 'auth') {
-            clearServerSession()
-            setServerSession(null)
-            setSyncStatus('signed-out')
-          } else {
-            setSyncStatus('error')
-          }
-          setSyncMessage(error instanceof Error ? error.message : 'Не удалось сохранить цены')
-        })
-    }, 700)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [catalog, mirrorCatalog, serverSession, serverSyncReady])
   useEffect(() => {
     setPositions((current) => {
       let changed = false
@@ -1148,11 +1120,36 @@ function App() {
     setNotice(`${quote.number} обновлено вручную`)
   }
 
-  const resetPrices = () => {
-    const nextCatalog = resetCatalog()
-    const nextMirrorCatalog = resetMirrorCatalog()
-    setCatalog(nextCatalog)
-    setMirrorCatalog(nextMirrorCatalog)
+  const savePriceCatalogs = async (nextCatalog: PricingCatalog, nextMirrorCatalog: MirrorPricingCatalog) => {
+    if (catalogSaving.current) return false
+    catalogSaving.current = true
+    catalogWriteVersion.current += 1
+    setSyncMessage('')
+    try {
+      if (serverSession) {
+        if (!serverSyncReady) throw new Error('Дождитесь загрузки цен с сервера')
+        setSyncStatus('saving')
+        const saved = await saveServerCatalogs(nextCatalog, nextMirrorCatalog)
+        setSyncUpdatedAt(saved.updated_at || new Date().toISOString())
+        setSyncStatus('synced')
+      }
+      setCatalog(nextCatalog)
+      setMirrorCatalog(nextMirrorCatalog)
+      setNotice(serverSession ? 'Цены сохранены на сервере' : 'Цены сохранены на этом устройстве')
+      return true
+    } catch (error) {
+      setSyncStatus('error')
+      setSyncMessage(error instanceof Error ? error.message : 'Не удалось сохранить цены')
+      return false
+    } finally {
+      catalogSaving.current = false
+    }
+  }
+
+  const resetPrices = async () => {
+    const nextCatalog = mergeCatalog()
+    const nextMirrorCatalog = mergeMirrorCatalog()
+    if (!await savePriceCatalogs(nextCatalog, nextMirrorCatalog)) return
     setPositions((current) => current.map((position) => {
       if (position.kind === 'mirror') {
         return {
@@ -1197,26 +1194,7 @@ function App() {
 
   const retryServerSync = async () => {
     if (!serverSession) return
-    if (!serverSyncReady) {
-      setSyncAttempt((current) => current + 1)
-      return
-    }
-    setSyncStatus('saving')
-    setSyncMessage('')
-    try {
-      const saved = await saveServerCatalogs(catalogRef.current, mirrorCatalogRef.current)
-      setSyncUpdatedAt(saved.updated_at || new Date().toISOString())
-      setSyncStatus('synced')
-    } catch (error) {
-      if (error instanceof ServerSyncError && error.code === 'auth') {
-        clearServerSession()
-        setServerSession(null)
-        setSyncStatus('signed-out')
-      } else {
-        setSyncStatus('error')
-      }
-      setSyncMessage(error instanceof Error ? error.message : 'Не удалось сохранить цены')
-    }
+    setSyncAttempt((current) => current + 1)
   }
 
   return (
@@ -1390,10 +1368,9 @@ function App() {
           <PricesScreen
             catalog={catalog}
             mirrorCatalog={mirrorCatalog}
-            onCatalog={setCatalog}
+            onSaveCatalogs={savePriceCatalogs}
             onLogin={loginForServerSync}
             onLogout={logoutFromServerSync}
-            onMirrorCatalog={setMirrorCatalog}
             onDirtyChange={setPricesDirty}
             onReset={resetPrices}
             onRetry={() => void retryServerSync()}
@@ -4119,10 +4096,9 @@ function QuoteEditorDialog({ catalog, quote, onClose, onSave }: QuoteEditorDialo
 type PricesScreenProps = {
   catalog: PricingCatalog
   mirrorCatalog: MirrorPricingCatalog
-  onCatalog: (catalog: PricingCatalog) => void
+  onSaveCatalogs: (catalog: PricingCatalog, mirrorCatalog: MirrorPricingCatalog) => Promise<boolean>
   onLogin: (username: string, password: string) => Promise<void>
   onLogout: () => void
-  onMirrorCatalog: (catalog: MirrorPricingCatalog) => void
   onDirtyChange: (dirty: boolean) => void
   onReset: () => void
   onRetry: () => void
@@ -4261,10 +4237,9 @@ function PriceServerSyncPanel({ onLogin, onLogout, onRetry, syncState }: PriceSe
 function PricesScreen({
   catalog: savedCatalog,
   mirrorCatalog: savedMirrorCatalog,
-  onCatalog: saveCatalogChanges,
+  onSaveCatalogs,
   onLogin,
   onLogout,
-  onMirrorCatalog: saveMirrorCatalogChanges,
   onDirtyChange,
   onReset,
   onRetry,
@@ -4272,6 +4247,7 @@ function PricesScreen({
 }: PricesScreenProps) {
   const [catalog, setDraftCatalog] = useState(() => structuredClone(savedCatalog))
   const [mirrorCatalog, setDraftMirrorCatalog] = useState(() => structuredClone(savedMirrorCatalog))
+  const [saving, setSaving] = useState(false)
   const [openSection, setOpenSection] = useState<PriceSectionId | null>(null)
   const [openShowerHardwareSection, setOpenShowerHardwareSection] = useState<ShowerHardwareSectionId | null>(null)
   const [showerHardwareQuery, setShowerHardwareQuery] = useState('')
@@ -4542,9 +4518,14 @@ function PricesScreen({
     setDraftMirrorCatalog(structuredClone(savedMirrorCatalog))
   }
 
-  const saveChanges = () => {
-    saveCatalogChanges(catalog)
-    saveMirrorCatalogChanges(mirrorCatalog)
+  const saveChanges = async () => {
+    if (saving) return
+    setSaving(true)
+    try {
+      await onSaveCatalogs(catalog, mirrorCatalog)
+    } finally {
+      setSaving(false)
+    }
   }
   const toggleSection = (section: PriceSectionId) => {
     setOpenSection((current) => (current === section ? null : section))
@@ -5265,8 +5246,8 @@ function PricesScreen({
       {isDirty ? (
         <div className="price-save-bar" role="status">
           <span>Изменения: {dirtyCount}</span>
-          <button type="button" onClick={discardChanges}>Отменить</button>
-          <button className="is-primary" type="button" onClick={saveChanges}><Save size={17} /> Сохранить цены</button>
+          <button type="button" disabled={saving} onClick={discardChanges}>Отменить</button>
+          <button className="is-primary" disabled={saving} type="button" onClick={saveChanges}><Save size={17} /> {saving ? 'Сохранение…' : 'Сохранить цены'}</button>
         </div>
       ) : null}
         </>
