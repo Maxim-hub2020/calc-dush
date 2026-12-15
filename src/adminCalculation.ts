@@ -447,12 +447,12 @@ export const buildMirrorCalculationBreakdown = (
           },
           {
             label: 'Изделие после надбавок',
-            formula: `round10(${money(pricing.baseProduct)} × ${number(pricing.commissionFactor)})`,
+            formula: `${money(pricing.baseProduct)} × ${number(pricing.commissionFactor)}`,
             value: money(pricing.productBeforeRounding),
           },
           {
             label: 'Работы после надбавок',
-            formula: `round10(${money(pricing.baseInstallation)} × ${number(pricing.commissionFactor)})`,
+            formula: `${money(pricing.baseInstallation)} × ${number(pricing.commissionFactor)}`,
             value: money(pricing.installation),
           },
           {

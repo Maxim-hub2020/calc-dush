@@ -2323,6 +2323,7 @@ function MirrorCalculatorScreen({
           positionCount={positionSummaries.length}
           positionIndex={positionSummaries.findIndex((position) => position.id === activePositionId)}
           positions={positionSummaries}
+          showMirrorWorkPrice
           hasErrors={positionSummaries.some((position) => position.hasErrors)}
           isPdfBusy={isPdfBusy}
           onPdf={onPdf}
@@ -2804,6 +2805,7 @@ type SummaryDockProps = {
   positionCount: number
   positionIndex: number
   positions: PositionSummary[]
+  showMirrorWorkPrice?: boolean
   hasErrors: boolean
   isPdfBusy: boolean
   onPdf: () => void
@@ -2975,6 +2977,7 @@ function SummaryDock({
   positionCount,
   positionIndex,
   positions,
+  showMirrorWorkPrice = false,
   hasErrors,
   isPdfBusy,
   onPdf,
@@ -3033,6 +3036,12 @@ function SummaryDock({
         ))}
       </div>
       <div className="summary-lines">
+        {showMirrorWorkPrice && result.installation > 0 ? (
+          <div>
+            <span>В том числе работы по зеркалу{result.discount > 0 ? ' (до скидки)' : ''}</span>
+            <strong>{result.installation.toLocaleString('ru-RU', { style: 'currency', currency: 'RUB', minimumFractionDigits: 0, maximumFractionDigits: 2 })}</strong>
+          </div>
+        ) : null}
         {orderResult.lines.map((line) => (
           <div key={line.label}>
             <span>{line.label}</span>

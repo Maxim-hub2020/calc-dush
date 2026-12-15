@@ -52,6 +52,22 @@ try {
   assert.equal(mirrorBreakdown.finance.position.revenue, mirrorWithMarkup.total)
   assert.equal(mirrorPricing.total, mirrorWithMarkup.total)
 
+  const smallWorkCatalog = clone(mirrorCatalogWithoutMarkup)
+  const smallWorkForm = { ...mirrorForm, width: 1000, height: 1000 }
+  smallWorkCatalog.materials.find((item) => item.id === smallWorkForm.materialId).price = 100
+  smallWorkCatalog.services.find((item) => item.id === 'installation-glue').price = 4
+  assert.equal(mirrorCalculator.calculateMirrorQuote(smallWorkCatalog, { ...smallWorkForm, options: [] }).total, 100)
+  const smallWork = mirrorCalculator.calculateMirrorQuote(smallWorkCatalog, smallWorkForm)
+  assert.equal(smallWork.installation, 4)
+  assert.equal(smallWork.total, 200, 'A low-priced area service must count before the final rounding')
+
+  const manualWork = mirrorCalculator.calculateMirrorQuote(mirrorCatalogWithMarkup, {
+    ...mirrorForm,
+    options: [{ ...mirrorForm.options[0], manualQuantity: 4 }],
+  })
+  assert.equal(manualWork.installation, 9_680, 'Manual square meters must change the selling price')
+  assert.ok(manualWork.total > mirrorWithMarkup.total, 'Manual square meters must increase the quote total')
+
   const mirrorGroupCatalog = clone(mirrorCatalogWithMarkup)
   mirrorGroupCatalog.groups.push({
     id: 'test-installation',
