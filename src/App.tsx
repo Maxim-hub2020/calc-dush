@@ -1034,6 +1034,59 @@ function App() {
     setNotice(`${quote.number} открыт`)
   }
 
+  // This operation only prepares a new quote. Original archive records are
+  // intentionally left untouched until the new quote is saved and synchronized.
+  const prepareMergedQuote = (firstId: string, secondId: string, discount: number): string | null => {
+    if (!serverSession || !serverSyncReady || quoteSyncStatus !== 'synced') {
+      return 'Подключите CRM и дождитесь синхронизации КП и цен.'
+    }
+    const first = quotes.find((quote) => quote.id === firstId)
+    const second = quotes.find((quote) => quote.id === secondId)
+    if (!first || !second || first.id === second.id) return 'Выберите два разных КП.'
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) return 'Укажите скидку от 0 до 100%.'
+    if ([first, second].some((quote) => quote.status === 'accepted' || getQuoteVariants(quote).length > 0 || quote.manualTotal !== undefined)) {
+      return 'Принятые КП, варианты и ручные итоговые цены требуют отдельной проверки. Исходники не изменены.'
+    }
+    const a = getQuoteCustomer(first)
+    const b = getQuoteCustomer(second)
+    const normalized = (value: string) => value.trim().toLowerCase()
+    const phone = (value: string) => value.replace(/\D/g, '')
+    if ((a.clientName && b.clientName && normalized(a.clientName) !== normalized(b.clientName))
+      || (a.clientPhone && b.clientPhone && phone(a.clientPhone) !== phone(b.clientPhone))) {
+      return 'У КП различаются данные клиента. Сначала уточните получателя.'
+    }
+    const deliveryA = getQuoteDelivery(first)
+    const deliveryB = getQuoteDelivery(second)
+    if (deliveryA.enabled && deliveryB.enabled && (deliveryA.zone !== deliveryB.zone || deliveryA.km !== deliveryB.km)) {
+      return 'У КП разные условия доставки. Сначала согласуйте одну доставку.'
+    }
+    const items = [...getQuoteItems(first), ...getQuoteItems(second)]
+    if (items.length < 2) return 'В исходных КП недостаточно позиций.'
+    const customer = normalizeQuoteCustomer({
+      clientName: a.clientName || b.clientName,
+      clientPhone: a.clientPhone || b.clientPhone,
+      note: [...new Set([a.note, b.note].map((note) => note.trim()).filter(Boolean))].join('\n'),
+    })
+    loadQuoteToCalculator({
+      ...first,
+      items,
+      customer,
+      orderDelivery: deliveryA.enabled ? deliveryA : deliveryB,
+    })
+    // Recalculate with the actual current catalog and the new requested discount.
+    // The usual calculator preview and validation must run before saving.
+    savedPositionPrices.current = {}
+    savedDeliveryPrice.current = null
+    setEditingQuoteId('')
+    setEditingPriceSnapshot(null)
+    setPositions((current) => current.map((position) => mergeSharedPatch(position, {
+      discountEnabled: discount > 0,
+      discountPercent: discount,
+    })))
+    setNotice(`КП ${first.number} и ${second.number}: новый расчёт. Проверьте цены и сохраните; исходники не удалены.`)
+    return null
+  }
+
   const openLinkedQuote = useEffectEvent((quote: Quote) => {
     loadQuoteToCalculator(quote)
   })
@@ -1359,6 +1412,7 @@ function App() {
             onDelete={deleteQuote}
             onLoad={loadQuoteToCalculator}
             onManualSave={saveManualQuote}
+            onMerge={prepareMergedQuote}
             onNew={() => resetCalculatorDraft('shower')}
             onPdf={(quote) => void downloadQuotePdf(quote)}
           />
@@ -3262,7 +3316,10 @@ export function ArchiveScreen({
   )
 }
 
-type ArchiveWorkspaceProps = ArchiveScreenProps & { onNew: () => void }
+type ArchiveWorkspaceProps = ArchiveScreenProps & {
+  onNew: () => void
+  onMerge: (firstId: string, secondId: string, discount: number) => string | null
+}
 
 function ArchiveWorkspace({
   catalog,
@@ -3273,6 +3330,7 @@ function ArchiveWorkspace({
   onDelete,
   onLoad,
   onManualSave,
+  onMerge,
   onNew,
   onPdf,
 }: ArchiveWorkspaceProps) {
@@ -3281,6 +3339,9 @@ function ArchiveWorkspace({
   const [period, setPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all')
   const [selectedId, setSelectedId] = useState(() => quotes[0]?.id ?? '')
   const [manualQuote, setManualQuote] = useState<Quote | null>(null)
+  const [mergeSecondId, setMergeSecondId] = useState('')
+  const [mergeDiscount, setMergeDiscount] = useState('10')
+  const [mergeError, setMergeError] = useState('')
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim().toLowerCase()), 300)
@@ -3384,6 +3445,27 @@ function ArchiveWorkspace({
                 ))}
               </div>
               {selectedCustomer.note ? <p className="archive-detail-note">{selectedCustomer.note}</p> : null}
+              {quotes.length >= 2 ? (
+                <section aria-label="Объединение КП" className="archive-detail-items">
+                  <strong>Объединить КП</strong>
+                  <label>Второе КП
+                    <select aria-label="Второе КП для объединения" value={mergeSecondId === selected.id ? '' : mergeSecondId} onChange={(event) => { setMergeSecondId(event.target.value); setMergeError('') }}>
+                      <option value="">Выберите КП</option>
+                      {quotes.filter((quote) => quote.id !== selected.id).map((quote) => (
+                        <option key={quote.id} value={quote.id}>{quote.number} · {getQuoteCustomer(quote).clientName || 'Без имени'} · {money(getQuoteTotal(quote))}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>Общая скидка, %
+                    <input aria-label="Скидка объединённого КП" type="number" min="0" max="100" step="1" value={mergeDiscount} onChange={(event) => { setMergeDiscount(event.target.value); setMergeError('') }} />
+                  </label>
+                  <small>Создаётся новое КП по текущим ценам. Исходные КП сохраняются до проверки и отдельного удаления.</small>
+                  {mergeError ? <p role="alert">{mergeError}</p> : null}
+                  <button type="button" disabled={!mergeSecondId || mergeSecondId === selected.id || !mergeDiscount.trim() || syncStatus !== 'synced'} onClick={() => {
+                    setMergeError(onMerge(selected.id, mergeSecondId, Number(mergeDiscount)) ?? '')
+                  }}><ListPlus size={16} /> Объединить КП</button>
+                </section>
+              ) : null}
               <footer>
                 <button type="button" onClick={() => onLoad(selected)}><Pencil size={16} /> Открыть в калькуляторе</button>
                 <button disabled={pdfQuoteId === selected.id} type="button" onClick={() => onPdf(selected)}><FileDown size={16} /> {pdfQuoteId === selected.id ? 'Формируем...' : 'Создать PDF'}</button>
