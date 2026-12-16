@@ -1036,7 +1036,7 @@ function App() {
 
   // This operation only prepares a new quote. Original archive records are
   // intentionally left untouched until the new quote is saved and synchronized.
-  const prepareMergedQuote = (firstId: string, secondId: string, discount: number): string | null => {
+  const prepareMergedQuote = (firstId: string, secondId: string, discount: number): Quote | string => {
     if (!serverSession || !serverSyncReady || quoteSyncStatus !== 'synced') {
       return 'Подключите CRM и дождитесь синхронизации КП и цен.'
     }
@@ -1050,41 +1050,54 @@ function App() {
     const a = getQuoteCustomer(first)
     const b = getQuoteCustomer(second)
     const normalized = (value: string) => value.trim().toLowerCase()
+    const baseName = (value: string) => normalized(value).replace(/\s*\([^()]+\)$/, '').trim()
+    const compatibleNames = (left: string, right: string) => normalized(left) === normalized(right)
+      || (baseName(left) === baseName(right) && (baseName(left) === normalized(left) || baseName(right) === normalized(right)))
     const phone = (value: string) => value.replace(/\D/g, '')
-    if ((a.clientName && b.clientName && normalized(a.clientName) !== normalized(b.clientName))
+    if ((a.clientName && b.clientName && !compatibleNames(a.clientName, b.clientName))
       || (a.clientPhone && b.clientPhone && phone(a.clientPhone) !== phone(b.clientPhone))) {
       return 'У КП различаются данные клиента. Сначала уточните получателя.'
     }
     const deliveryA = getQuoteDelivery(first)
     const deliveryB = getQuoteDelivery(second)
-    if (deliveryA.enabled && deliveryB.enabled && (deliveryA.zone !== deliveryB.zone || deliveryA.km !== deliveryB.km)) {
+    if (deliveryA.enabled && deliveryB.enabled && (deliveryA.zone !== deliveryB.zone || deliveryA.km !== deliveryB.km || first.result.delivery !== second.result.delivery)) {
       return 'У КП разные условия доставки. Сначала согласуйте одну доставку.'
     }
-    const items = [...getQuoteItems(first), ...getQuoteItems(second)]
+    const items = [...getQuoteItems(first), ...getQuoteItems(second)].map((item) => ({ ...item, id: crypto.randomUUID() }))
     if (items.length < 2) return 'В исходных КП недостаточно позиций.'
     const customer = normalizeQuoteCustomer({
-      clientName: a.clientName || b.clientName,
+      clientName: a.clientName.length >= b.clientName.length ? a.clientName : b.clientName,
       clientPhone: a.clientPhone || b.clientPhone,
       note: [...new Set([a.note, b.note].map((note) => note.trim()).filter(Boolean))].join('\n'),
     })
-    loadQuoteToCalculator({
-      ...first,
-      items,
-      customer,
-      orderDelivery: deliveryA.enabled ? deliveryA : deliveryB,
+    const orderDelivery = deliveryA.enabled ? deliveryA : deliveryB
+    const base: Quote = {
+      ...first, id: crypto.randomUUID(), number: getNextQuoteNumber(quotes),
+      createdAt: new Date().toISOString(), status: 'new',
+      items, customer, orderDelivery,
+    }
+    const result = updateQuoteManually(base, {
+      ...customer, discountEnabled: discount > 0, discountPercent: discount,
+      manualTotalEnabled: false, manualTotal: 0,
+      orderDelivery, deliveryPrice: deliveryA.enabled ? first.result.delivery : deliveryB.enabled ? second.result.delivery : 0,
+      items: items.map((item) => ({
+        id: item.id, title: getQuoteItemTitle(item), quantity: getQuoteItemQuantity(item),
+        product: getPublicProductPrice(item.result), details: getQuoteItemDetails(item),
+      })),
+      splitIntoVariants: false, variants: [],
     })
-    // Recalculate with the actual current catalog and the new requested discount.
-    // The usual calculator preview and validation must run before saving.
-    savedPositionPrices.current = {}
-    savedDeliveryPrice.current = null
-    setEditingQuoteId('')
-    setEditingPriceSnapshot(null)
-    setPositions((current) => current.map((position) => mergeSharedPatch(position, {
-      discountEnabled: discount > 0,
-      discountPercent: discount,
-    })))
-    setNotice(`КП ${first.number} и ${second.number}: новый расчёт. Проверьте цены и сохраните; исходники не удалены.`)
-    return null
+    return result
+  }
+
+  const saveMergedQuote = (draft: Quote, patch: ManualQuotePatch) => {
+    if (!serverSession || !serverSyncReady || quoteSyncStatus !== 'synced') {
+      setNotice('Не удалось сохранить: сначала дождитесь синхронизации.')
+      return
+    }
+    const quote = updateQuoteManually({ ...draft, number: getNextQuoteNumber(quotes) }, patch)
+    setQuotes((current) => [quote, ...current])
+    syncQuoteChanges([quote])
+    setNotice(`${quote.number} сохранено. Исходные КП не удалены.`)
   }
 
   const openLinkedQuote = useEffectEvent((quote: Quote) => {
@@ -1413,6 +1426,7 @@ function App() {
             onLoad={loadQuoteToCalculator}
             onManualSave={saveManualQuote}
             onMerge={prepareMergedQuote}
+            onMergeSave={saveMergedQuote}
             onNew={() => resetCalculatorDraft('shower')}
             onPdf={(quote) => void downloadQuotePdf(quote)}
           />
@@ -3318,7 +3332,8 @@ export function ArchiveScreen({
 
 type ArchiveWorkspaceProps = ArchiveScreenProps & {
   onNew: () => void
-  onMerge: (firstId: string, secondId: string, discount: number) => string | null
+  onMerge: (firstId: string, secondId: string, discount: number) => Quote | string
+  onMergeSave: (draft: Quote, patch: ManualQuotePatch) => void
 }
 
 function ArchiveWorkspace({
@@ -3331,6 +3346,7 @@ function ArchiveWorkspace({
   onLoad,
   onManualSave,
   onMerge,
+  onMergeSave,
   onNew,
   onPdf,
 }: ArchiveWorkspaceProps) {
@@ -3339,6 +3355,7 @@ function ArchiveWorkspace({
   const [period, setPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all')
   const [selectedId, setSelectedId] = useState(() => quotes[0]?.id ?? '')
   const [manualQuote, setManualQuote] = useState<Quote | null>(null)
+  const [mergeDraft, setMergeDraft] = useState<Quote | null>(null)
   const [mergeSecondId, setMergeSecondId] = useState('')
   const [mergeDiscount, setMergeDiscount] = useState('10')
   const [mergeError, setMergeError] = useState('')
@@ -3462,7 +3479,9 @@ function ArchiveWorkspace({
                   <small>Создаётся новое КП по текущим ценам. Исходные КП сохраняются до проверки и отдельного удаления.</small>
                   {mergeError ? <p role="alert">{mergeError}</p> : null}
                   <button type="button" disabled={!mergeSecondId || mergeSecondId === selected.id || !mergeDiscount.trim() || syncStatus !== 'synced'} onClick={() => {
-                    setMergeError(onMerge(selected.id, mergeSecondId, Number(mergeDiscount)) ?? '')
+                    const result = onMerge(selected.id, mergeSecondId, Number(mergeDiscount))
+                    if (typeof result === 'string') setMergeError(result)
+                    else { setMergeError(''); setMergeDraft(result) }
                   }}><ListPlus size={16} /> Объединить КП</button>
                 </section>
               ) : null}
@@ -3487,6 +3506,11 @@ function ArchiveWorkspace({
           onSave={(patch) => { onManualSave(manualQuote.id, patch); setManualQuote(null) }}
         />
       ) : null}
+      {mergeDraft ? (
+        <QuoteEditorDialog catalog={catalog} quote={mergeDraft} preserveDelivery
+          onClose={() => setMergeDraft(null)}
+          onSave={(patch) => { onMergeSave(mergeDraft, patch); setMergeDraft(null); setSelectedId(mergeDraft.id) }} />
+      ) : null}
     </div>
   )
 }
@@ -3494,11 +3518,12 @@ function ArchiveWorkspace({
 type QuoteEditorDialogProps = {
   catalog: PricingCatalog
   quote: Quote
+  preserveDelivery?: boolean
   onClose: () => void
   onSave: (patch: ManualQuotePatch) => void
 }
 
-function QuoteEditorDialog({ catalog, quote, onClose, onSave }: QuoteEditorDialogProps) {
+function QuoteEditorDialog({ catalog, quote, preserveDelivery, onClose, onSave }: QuoteEditorDialogProps) {
   const initialDelivery = getQuoteDelivery(quote)
   const initialCustomer = getQuoteCustomer(quote)
   const initialVariants = getQuoteVariants(quote)
@@ -3509,7 +3534,7 @@ function QuoteEditorDialog({ catalog, quote, onClose, onSave }: QuoteEditorDialo
     manualTotalEnabled: Number.isFinite(quote.manualTotal),
     manualTotal: getQuoteTotal(quote),
     orderDelivery: initialDelivery,
-    deliveryPrice: calculateQuoteDelivery(catalog, initialDelivery),
+    deliveryPrice: preserveDelivery ? quote.result.delivery : calculateQuoteDelivery(catalog, initialDelivery),
     items: getQuoteItems(quote).map((item) => ({
       id: item.id,
       title: getQuoteItemTitle(item),
