@@ -160,23 +160,16 @@ const buildQuoteTableRow = (item: QuoteItem, index: number): TableCell[] => {
   ]
 }
 
-const buildItemsTable = (items: QuoteItem[]): Content => ({
+// Each product is one indivisible row in an outer one-column table. Its
+// inner grid keeps the original column widths and styling. In the last row
+// the entire price summary and closing block travel with the last product.
+// The outer table repeats the column headings on every continuation page.
+const quoteTableWidths = [20, 120, 142, 34, 38, 56, 58]
+
+const buildItemGridRow = (cells: TableCell[]): Content => ({
   table: {
-    headerRows: 1,
-    dontBreakRows: true,
-    widths: [20, 120, 142, 34, 38, 56, 58],
-    body: [
-      [
-        tableHeaderCell('№'),
-        tableHeaderCell('Наименование'),
-        tableHeaderCell('Параметры'),
-        tableHeaderCell('Кол-во'),
-        tableHeaderCell('Ед. изм.'),
-        tableHeaderCell('Цена, ₽'),
-        tableHeaderCell('Сумма, ₽'),
-      ],
-      ...items.map((item, index) => buildQuoteTableRow(item, index)),
-    ],
+    widths: quoteTableWidths,
+    body: [cells],
   },
   layout: {
     hLineWidth: () => 0.7,
@@ -189,6 +182,43 @@ const buildItemsTable = (items: QuoteItem[]): Content => ({
     paddingBottom: () => 2,
   },
 })
+
+const buildItemsTable = (items: QuoteItem[], closing: Content[]): Content => {
+  if (!items.length) return { stack: closing, unbreakable: true }
+  return {
+    table: {
+      headerRows: 1,
+      keepWithHeaderRows: 1,
+      dontBreakRows: true,
+      widths: ['*'],
+      body: [
+        [buildItemGridRow([
+          tableHeaderCell('№'),
+          tableHeaderCell('Наименование'),
+          tableHeaderCell('Параметры'),
+          tableHeaderCell('Кол-во'),
+          tableHeaderCell('Ед. изм.'),
+          tableHeaderCell('Цена, ₽'),
+          tableHeaderCell('Сумма, ₽'),
+        ])],
+        ...items.map((item, index): TableCell[] => [{
+          stack: [
+            buildItemGridRow(buildQuoteTableRow(item, index)),
+            ...(index === items.length - 1 ? closing : []),
+          ],
+        }]),
+      ],
+    },
+    layout: {
+      hLineWidth: () => 0,
+      vLineWidth: () => 0,
+      paddingLeft: () => 0,
+      paddingRight: () => 0,
+      paddingTop: () => 0,
+      paddingBottom: () => 0,
+    },
+  }
+}
 
 const buildSummaryBlock = (
   totals: QuoteVariantTotals,
@@ -272,14 +302,44 @@ export const buildQuotePdfDefinition = (quote: Quote): TDocumentDefinitions => {
     total: getQuoteTotal(quote),
   }
   const itemById = new Map(items.map((item) => [item.id, item]))
-  const orderContent: Content[] = variants.length > 0
+  const closingContent: Content[] = [
+      {
+        columns: [
+          { width: '*', stack: [benefitBlock('time', 'Срок изготовления:', '7-10 рабочих дней')] },
+          { width: '*', stack: [benefitBlock('warranty', 'Гарантия на изделие:', '1 год')] },
+          { width: '*', stack: [benefitBlock('delivery', 'Доставка и монтаж', 'по Ростову-на-Дону и области')] },
+        ],
+        columnGap: 14,
+        margin: [0, 14, 0, 0],
+      },
+      {
+        canvas: [{ type: 'line', x1: 0, y1: 0, x2: 535, y2: 0, lineWidth: 0.8, lineColor: pdfColors.line }],
+        margin: [0, 11, 0, 8],
+      },
+      {
+        text: 'Спасибо за обращение!',
+        alignment: 'center',
+        bold: true,
+        color: pdfColors.heading,
+        fontSize: 11,
+      },
+      {
+        text: 'Мы ценим ваше доверие и всегда рады помочь!',
+        alignment: 'center',
+        color: pdfColors.muted,
+        fontSize: 8.5,
+        margin: [0, 2, 0, 0],
+      },
+  ]
+  const activeVariants = variants.filter((variant) => variant.itemIds.some((itemId) => itemById.has(itemId)))
+  const orderContent: Content[] = activeVariants.length > 0
     ? [
         {
           text: 'Варианты расчета',
           style: 'sectionTitle',
           margin: [0, 21, 0, 6],
         },
-        ...variants.flatMap((variant, variantIndex): Content[] => {
+        ...activeVariants.flatMap((variant, variantIndex): Content[] => {
           const variantItems = variant.itemIds.flatMap((itemId) => {
             const item = itemById.get(itemId)
             return item ? [item] : []
@@ -305,11 +365,10 @@ export const buildQuotePdfDefinition = (quote: Quote): TDocumentDefinitions => {
               ],
               margin: [0, variantIndex === 0 ? 0 : 13, 0, 5],
             },
-            buildItemsTable(variantItems),
-            buildSummaryBlock(
-              getQuoteVariantTotals(quote, variant),
-              'Итого по варианту',
-            ),
+            buildItemsTable(variantItems, [
+              buildSummaryBlock(getQuoteVariantTotals(quote, variant), 'Итого по варианту'),
+              ...(variantIndex === activeVariants.length - 1 ? closingContent : []),
+            ]),
           ]
         }),
       ]
@@ -319,8 +378,10 @@ export const buildQuotePdfDefinition = (quote: Quote): TDocumentDefinitions => {
           style: 'sectionTitle',
           margin: [0, 21, 0, 5],
         },
-        buildItemsTable(items),
-        buildSummaryBlock(singleQuoteTotals, 'Итого к оплате'),
+        buildItemsTable(items, [
+          buildSummaryBlock(singleQuoteTotals, 'Итого к оплате'),
+          ...closingContent,
+        ]),
       ]
 
   return {
@@ -384,33 +445,7 @@ export const buildQuotePdfDefinition = (quote: Quote): TDocumentDefinitions => {
       ...(customerParts.length ? [{ text: customerParts.join(' · '), color: pdfColors.text, margin: [0, 5, 0, 0] } as Content] : []),
       ...(customer.note ? [{ text: customer.note, color: pdfColors.muted, margin: [0, 3, 0, 0] } as Content] : []),
       ...orderContent,
-      {
-        columns: [
-          { width: '*', stack: [benefitBlock('time', 'Срок изготовления:', '7-10 рабочих дней')] },
-          { width: '*', stack: [benefitBlock('warranty', 'Гарантия на изделие:', '1 год')] },
-          { width: '*', stack: [benefitBlock('delivery', 'Доставка и монтаж', 'по Ростову-на-Дону и области')] },
-        ],
-        columnGap: 14,
-        margin: [0, 14, 0, 0],
-      },
-      {
-        canvas: [{ type: 'line', x1: 0, y1: 0, x2: 535, y2: 0, lineWidth: 0.8, lineColor: pdfColors.line }],
-        margin: [0, 11, 0, 8],
-      },
-      {
-        text: 'Спасибо за обращение!',
-        alignment: 'center',
-        bold: true,
-        color: pdfColors.heading,
-        fontSize: 11,
-      },
-      {
-        text: 'Мы ценим ваше доверие и всегда рады помочь!',
-        alignment: 'center',
-        color: pdfColors.muted,
-        fontSize: 8.5,
-        margin: [0, 2, 0, 0],
-      },
+
     ],
     footer: (currentPage, pageCount) => ({
       text: pageCount > 1 ? `${quote.number} · ${currentPage} / ${pageCount}` : '',
