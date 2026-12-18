@@ -1662,6 +1662,7 @@ function CalculatorScreen({
             {construction.fields.map((field) => <label className="field-row" key={field.key}><span>{field.label}</span><input aria-label={`${field.label}, мм`} inputMode="numeric" type="number" value={form.dimensions[field.key] ?? ''} onChange={(event) => onDimension(field.key, Number(event.target.value))} />{result.errors[field.key] ? <em>{result.errors[field.key]}</em> : null}</label>)}
           </div>
           <OptionSelect label="Стекло" value={form.glassId} items={catalog.glass} onChange={(glassId) => onForm({ glassId })} />
+          <ToggleRow checked={Boolean(form.highPrecision)} label="Повышенная точность" value="+28% к материалу" onChange={(highPrecision) => onForm({ highPrecision })} />
           <OptionSelect label="Фурнитура" value={form.hardwareId} items={catalog.hardware} onChange={(hardwareId) => onForm({ hardwareId })} />
           <OptionSelect label="Класс фурнитуры" value={form.hardwareClassId} items={catalog.hardwareClass} onChange={(hardwareClassId) => onForm({ hardwareClassId })} />
           <ToggleRow checked={form.installation} label="Монтаж" value={money(getInstallationAmounts(construction, { ...form, installation: true }).price)} onChange={(installation) => onForm({ installation, complexInstallation: installation ? form.complexInstallation : false })} />
@@ -1765,6 +1766,7 @@ function CalculatorScreen({
           items={catalog.glass.filter((item) => (item.thickness ?? 8) === glassThickness)}
           onSelect={(glassId) => onForm({ glassId })}
         />
+        <ToggleRow checked={Boolean(form.highPrecision)} label="Повышенная точность" value="+28% к материалу" onChange={(highPrecision) => onForm({ highPrecision })} />
         <div className="inline-selects">
           <OptionSelect
             label="Фурнитура"
@@ -2099,6 +2101,7 @@ function MirrorCalculatorScreen({
                 priceSuffix="₽/м²"
                 onSelect={(materialId) => onForm({ materialId })}
               />
+              <ToggleRow checked={Boolean(form.highPrecision)} label="Повышенная точность" value="+28% к материалу" onChange={(highPrecision) => onForm({ highPrecision })} />
             </section>
           ) : null}
 

@@ -1,5 +1,5 @@
 import type { CalculationResult } from './calculator'
-import { roundMoneyUp } from './money'
+import { precisionMaterialPrice, roundMoneyUp } from './money'
 import {
   mirrorUnitLabels,
   type MirrorMaterial,
@@ -26,6 +26,7 @@ export type MirrorForm = {
   width: number
   height: number
   materialId: string
+  highPrecision?: boolean
   options: MirrorOptionSelection[]
   groups?: MirrorGroupSelection[]
   managerEnabled: boolean
@@ -249,7 +250,8 @@ export const getMirrorPricingComponents = (
   const material = getMirrorMaterial(catalog, form.materialId)
   const options = getMirrorCalculatedOptions(catalog, form)
   const valid = Object.keys(errors).length === 0
-  const rawMaterial = valid ? area * material.price : 0
+  const materialRate = precisionMaterialPrice(material.price, form.highPrecision)
+  const rawMaterial = valid ? area * materialRate : 0
   const rawWork = valid
     ? options.filter((item) => item.category === 'work').reduce((sum, item) => sum + item.total, 0)
     : 0

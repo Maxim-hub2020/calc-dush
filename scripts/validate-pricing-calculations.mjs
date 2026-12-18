@@ -28,6 +28,11 @@ try {
   const mirrorWithMarkup = mirrorCalculator.calculateMirrorQuote(mirrorCatalogWithMarkup, mirrorForm)
   const mirrorRawOption = mirrorCalculator.getMirrorCalculatedOptions(mirrorCatalogWithMarkup, mirrorForm)[0]
   const mirrorPricing = mirrorCalculator.getMirrorPricingComponents(mirrorCatalogWithMarkup, mirrorForm)
+  const preciseMirror = mirrorCalculator.getMirrorPricingComponents(
+    mirrorCatalogWithMarkup, { ...mirrorForm, highPrecision: true },
+  )
+  assert.equal(preciseMirror.rawMaterial, mirrorPricing.rawMaterial * 1.28)
+  assert.equal(preciseMirror.rawWork, mirrorPricing.rawWork)
   assert.equal(mirrorRawOption.total, 2_112, 'Mirror workshop price must be geometry × base work price')
   assert.equal(
     mirrorCalculator.getMirrorCalculatedOptionSellingTotal(mirrorCatalogWithMarkup, mirrorRawOption),
@@ -161,6 +166,15 @@ try {
   )
 
   const installedForm = { ...showerForm, installation: true, complexInstallation: false }
+  const preciseShower = { ...installedForm, highPrecision: true }
+  const preciseResult = calculator.calculateQuote(showerCatalog, preciseShower)
+  const standardResult = calculator.calculateQuote(showerCatalog, installedForm)
+  assert.equal(preciseResult.installation, standardResult.installation)
+  assert.ok(preciseResult.total > standardResult.total)
+  assert.ok(
+    adminCalculation.getShowerCostPrice(showerCatalog, preciseShower, preciseResult)
+      > adminCalculation.getShowerCostPrice(showerCatalog, installedForm, standardResult),
+  )
   const installedResult = calculator.calculateQuote(showerCatalog, installedForm)
   const construction = calculator.getConstruction(showerCatalog, installedForm.constructionId)
   const standardInstallation = calculator.getInstallationAmounts(construction, installedForm)

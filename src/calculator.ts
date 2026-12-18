@@ -13,7 +13,7 @@ import {
   type MirrorForm,
 } from './mirrorCalculator'
 import type { MirrorPricingCatalog, MirrorUnit } from './mirrorPricing'
-import { roundMoneyUp } from './money'
+import { precisionMaterialPrice, roundMoneyUp } from './money'
 
 export { roundMoneyUp } from './money'
 
@@ -73,6 +73,7 @@ export type CalculatorForm = {
   constructionId: string
   dimensions: Record<string, number>
   glassId: string
+  highPrecision?: boolean
   hardwareId: string
   hardwareClassId: string
   installation: boolean
@@ -380,7 +381,8 @@ export const calculateQuote = (catalog: PricingCatalog, form: CalculatorForm): C
     .filter((field) => field.key.startsWith('WIDTH'))
     .map((field) => Number(form.dimensions[field.key] ?? 0))
   const glassArea = widths.reduce((sum, width) => sum + width * 0.001 * height * 0.001, 0)
-  const glassPrice = widths.reduce((sum, width) => sum + Math.round(width * 0.001 * height * 0.001 * glass.price), 0)
+  const glassRate = precisionMaterialPrice(glass.price, form.highPrecision)
+  const glassPrice = widths.reduce((sum, width) => sum + Math.round(width * 0.001 * height * 0.001 * glassRate), 0)
   const hardwareBasePrice = Math.max(0, getConstructionHardwareBasePrice(
     catalog,
     construction,

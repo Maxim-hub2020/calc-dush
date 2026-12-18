@@ -17,6 +17,7 @@ import {
 } from './mirrorCalculator'
 import type { MirrorPricingCatalog } from './mirrorPricing'
 import type { PricingCatalog } from './pricing'
+import { precisionMaterialPrice } from './money'
 
 export type AdminCalculationRow = {
   label: string
@@ -94,7 +95,7 @@ export const getShowerCostPrice = (
     .filter((field) => field.key.startsWith('WIDTH'))
     .reduce((sum, field) => {
       const width = Number(form.dimensions[field.key] ?? 0)
-      return sum + Math.round(width / 1000 * height / 1000 * glass.price)
+      return sum + Math.round(width / 1000 * height / 1000 * precisionMaterialPrice(glass.price, form.highPrecision))
     }, 0)
   const staticHardwareBasePrice = getConstructionHardwareBasePrice(
     catalog,
@@ -161,7 +162,8 @@ export const buildShowerCalculationBreakdown = (
     .filter((field) => field.key.startsWith('WIDTH'))
     .map((field) => Number(form.dimensions[field.key] ?? 0))
   const panelAreas = widths.map((width) => width / 1000 * height / 1000)
-  const panelPrices = panelAreas.map((area) => Math.round(area * glass.price))
+  const glassRate = precisionMaterialPrice(glass.price, form.highPrecision)
+  const panelPrices = panelAreas.map((area) => Math.round(area * glassRate))
   const glassArea = panelAreas.reduce((sum, area) => sum + area, 0)
   const glassPrice = panelPrices.reduce((sum, price) => sum + price, 0)
   const staticHardwareBasePrice = getConstructionHardwareBasePrice(
@@ -214,7 +216,7 @@ export const buildShowerCalculationBreakdown = (
     {
       label: `Стекло «${glass.label}»`,
       formula: panelAreas.length > 0
-        ? panelAreas.map((area) => `round(${number(area)} × ${money(glass.price)}/м²)`).join(' + ')
+        ? panelAreas.map((area) => `round(${number(area)} × ${money(glassRate)}/м²)`).join(' + ')
         : '0',
       value: money(glassPrice),
     },
@@ -401,7 +403,7 @@ export const buildMirrorCalculationBreakdown = (
           },
           {
             label: pricing.material.label,
-            formula: `${number(pricing.area)} м² × ${money(pricing.material.price)}/м²`,
+            formula: `${number(pricing.area)} м² × ${money(precisionMaterialPrice(pricing.material.price, form.highPrecision))}/м²`,
             value: money(pricing.rawMaterial),
           },
           {
