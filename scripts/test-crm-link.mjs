@@ -80,3 +80,8 @@ await Promise.all([sync.loadCrmIdentity(), sync.loadCrmIdentity()])
 assert.equal(refreshCount, 1)
 assert.equal(sync.loadServerSession().refresh, 'rotated-alice')
 console.log('PASS: identity, legacy migration, company-isolated queues, account switching, in-flight switch, invalid login, shared token refresh')
+
+// Run exact headless calculator and native PDF integration in a separate process.
+const { spawnSync } = await import('node:child_process')
+const engineTest = spawnSync(process.execPath, ['scripts/test-archive-quote-engine.mjs'], { stdio: 'inherit', timeout: 180000 })
+assert.equal(engineTest.status, 0, 'Shared archive quote engine tests failed')
